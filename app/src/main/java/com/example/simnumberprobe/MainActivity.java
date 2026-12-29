@@ -2,18 +2,22 @@ package com.example.simnumberprobe;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.Context;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.os.Build;
 import android.os.Bundle;
 import android.telephony.SubscriptionInfo;
 import android.telephony.SubscriptionManager;
+import android.telephony.TelephonyManager;
 import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -21,7 +25,7 @@ import java.util.List;
  * It only reads information; it does not change device settings.
  */
 public class MainActivity extends Activity {
-    private static final int REQUEST_PHONE_STATE = 1001;
+    private static final int REQUEST_PHONE_PERMISSIONS = 1001;
 
     private Button startButton;
     private TextView output;
@@ -47,7 +51,7 @@ public class MainActivity extends Activity {
         TextView description = new TextView(this);
         description.setText(
                 "Tap Start to read Android's active SIM subscriptions, select the default "
-                        + "mobile-data subscription, and request its phone number. "
+                        + "mobile-data subscription, and try every public API for its phone number. "
                         + "No settings are changed.");
         description.setTextSize(16);
         description.setTextColor(Color.rgb(45, 55, 70));
@@ -76,17 +80,34 @@ public class MainActivity extends Activity {
         setContentView(root);
     }
 
+    /** API 30+ requires READ_PHONE_NUMBERS (or READ_SMS) in addition to READ_PHONE_STATE
+     *  for SubscriptionInfo.getNumber() to return anything. */
+    private String[] requiredPermissions() {
+        List<String> permissions = new ArrayList<>();
+        permissions.add(Manifest.permission.READ_PHONE_STATE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            permissions.add(Manifest.permission.READ_PHONE_NUMBERS);
+        }
+        return permissions.toArray(new String[0]);
+    }
+
+    private boolean hasAllPermissions() {
+        for (String permission : requiredPermissions()) {
+            if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private void onStartClicked() {
         if (running) {
             return;
         }
 
-        if (checkSelfPermission(Manifest.permission.READ_PHONE_STATE)
-                != PackageManager.PERMISSION_GRANTED) {
-            output.setText("Phone permission is required to read SIM subscription details.");
-            requestPermissions(
-                    new String[]{Manifest.permission.READ_PHONE_STATE},
-                    REQUEST_PHONE_STATE);
+        if (!hasAllPermissions()) {
+            output.setText("Phone permissions are required to read SIM subscription details.");
+            requestPermissions(requiredPermissions(), REQUEST_PHONE_PERMISSIONS);
             return;
         }
 
@@ -97,16 +118,16 @@ public class MainActivity extends Activity {
     public void onRequestPermissionsResult(
             int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode != REQUEST_PHONE_STATE) {
+        if (requestCode != REQUEST_PHONE_PERMISSIONS) {
             return;
         }
 
-        if (grantResults.length > 0
-                && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+        if (hasAllPermissions()) {
             startSequence();
         } else {
             output.setText(
-                    "Permission denied. The sequence cannot read SIM details without phone permission.");
+                    "Permission denied. Android will return an empty phone number without "
+                            + "READ_PHONE_STATE and READ_PHONE_NUMBERS.");
         }
     }
 
@@ -124,7 +145,7 @@ public class MainActivity extends Activity {
                 runSequence();
             } catch (SecurityException e) {
                 appendLog("SecurityException: " + safeMessage(e));
-                appendLog("Android denied access. Check the phone permission and device restrictions.");
+                appendLog("Android denied access. Check the phone permissions and device restrictions.");
             } catch (Exception e) {
                 appendLog("Error: " + e.getClass().getSimpleName() + ": " + safeMessage(e));
             } finally {
@@ -137,7 +158,7 @@ public class MainActivity extends Activity {
         worker.start();
     }
 
-    /** The exact read-only sequence performed by the Start button. */
+    /** The read-only SIM lookup sequence, plus public-API fallbacks for the phone number. */
     private void runSequence() {
         appendLog("1. Calling SubscriptionManager.from(context).getActiveSubscriptionInfoList()");
         SubscriptionManager subscriptionManager = SubscriptionManager.from(this);
@@ -196,11 +217,91 @@ public class MainActivity extends Activity {
 
         if (number == null || number.trim().isEmpty()) {
             appendLog("   Android returned an empty phone number.");
-            appendLog("This can happen because of device, SIM, carrier, or privacy restrictions.");
+            appendLog("   Checking other public Android APIs for the same subscription...");
+            number = tryFallbacks(subscriptionManager, selected, defaultDataId);
         } else {
             appendLog("   Android returned phone number: " + number);
             appendLog("RESULT: " + number);
+            return;
         }
+
+        if (number == null || number.trim().isEmpty()) {
+            appendLog("No public Android API returned a number for this SIM.");
+            appendLog("Most likely the SIM's EF_MSISDN field is blank (common on Safaricom/KE) "
+                    + "and the carrier has not supplied a number to Android.");
+            appendLog("Android cannot retrieve a carrier-held number without carrier privileges "
+                    + "or the carrier's USSD service (e.g. dialing the carrier's 'my number' code).");
+        }
+    }
+
+    /** Additional public APIs that may expose a number when SubscriptionInfo.getNumber() is empty. */
+    private String tryFallbacks(
+            SubscriptionManager subscriptionManager, SubscriptionInfo selected, int defaultDataId) {
+        String found = null;
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            try {
+                String bySub = subscriptionManager.getPhoneNumber(defaultDataId);
+                appendLog("   getPhoneNumber(" + defaultDataId + ") -> " + display(bySub));
+                if (hasText(bySub) && found == null) {
+                    found = bySub;
+                }
+            } catch (Exception e) {
+                appendLog("   getPhoneNumber(" + defaultDataId + ") threw "
+                        + e.getClass().getSimpleName() + ": " + safeMessage(e));
+            }
+
+            int[] sources = {
+                    SubscriptionManager.PHONE_NUMBER_SOURCE_CARRIER,
+                    SubscriptionManager.PHONE_NUMBER_SOURCE_UICC,
+                    SubscriptionManager.PHONE_NUMBER_SOURCE_IMS
+            };
+            String[] names = {"CARRIER", "UICC", "IMS"};
+            for (int i = 0; i < sources.length; i++) {
+                try {
+                    String value = subscriptionManager.getPhoneNumber(defaultDataId, sources[i]);
+                    appendLog("   getPhoneNumber(" + defaultDataId + ", " + names[i]
+                            + ") -> " + display(value));
+                    if (hasText(value) && found == null) {
+                        found = value;
+                    }
+                } catch (Exception e) {
+                    appendLog("   getPhoneNumber(..., " + names[i] + ") threw "
+                            + e.getClass().getSimpleName() + ": " + safeMessage(e));
+                }
+            }
+        } else {
+            appendLog("   getPhoneNumber() requires Android 13 (API 33); skipping.");
+        }
+
+        try {
+            TelephonyManager telephonyManager =
+                    (TelephonyManager) getSystemService(Context.TELEPHONY_SERVICE);
+            if (telephonyManager != null) {
+                TelephonyManager subTelephony = telephonyManager.createForSubscriptionId(defaultDataId);
+                String line1 = subTelephony.getLine1Number();
+                appendLog("   TelephonyManager.getLine1Number() -> " + display(line1));
+                if (hasText(line1) && found == null) {
+                    found = line1;
+                }
+            }
+        } catch (Exception e) {
+            appendLog("   TelephonyManager.getLine1Number() threw "
+                    + e.getClass().getSimpleName() + ": " + safeMessage(e));
+        }
+
+        if (hasText(found)) {
+            appendLog("RESULT: " + found);
+        }
+        return found;
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.trim().isEmpty();
+    }
+
+    private static String display(String value) {
+        return hasText(value) ? value : "<empty>";
     }
 
     private void appendLog(String message) {
