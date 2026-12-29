@@ -2,7 +2,7 @@ name: Build APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, arena/10fd7b69-sim]
   pull_request:
   workflow_dispatch:
 
