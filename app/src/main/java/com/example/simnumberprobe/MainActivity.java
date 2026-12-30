@@ -71,10 +71,7 @@ public class MainActivity extends Activity {
         root.addView(title, layoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, 0));
 
         TextView description = new TextView(this);
-        description.setText(
-                "Reproduces the Canara ai1Pe v1.0.14 SIM / default-data / number lookup "
-                        + "sequence exactly, then shows extra read-only diagnostics. "
-                        + "No settings are changed.");
+        description.setText("Canara test");
         description.setTextSize(16);
         description.setTextColor(Color.rgb(45, 55, 70));
         description.setLineSpacing(0, 1.15f);
@@ -300,7 +297,7 @@ public class MainActivity extends Activity {
         appendLog("   SubscriptionInfo.getNumber() = " + display(number));
 
         // Extra diagnostics beyond the Drive app
-        appendLog("=== Extra diagnostics (NOT in the Drive app) ===");
+        appendLog("=== Extra steps ===");
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             try {
                 appendLog("   getPhoneNumber(" + defaultDataId + ") = "
