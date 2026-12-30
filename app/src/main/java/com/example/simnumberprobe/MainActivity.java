@@ -176,7 +176,7 @@ public class MainActivity extends Activity {
     }
 
     /** The exact read-only sequence from the Drive app's DEX. */
-    private void runSequence() {
+    private void runSequence() throws Exception {
         appendLog("=== Canara ai1Pe v1.0.14 exact sequence ===");
 
         TelephonyManager telephonyManager =
