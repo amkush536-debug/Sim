@@ -2,6 +2,10 @@ plugins {
     id 'com.android.application'
 }
 
+dependencies {
+    implementation 'com.google.android.gms:play-services-auth:21.0.0'
+}
+
 android {
     namespace 'com.example.simnumberprobe'
     compileSdk 35

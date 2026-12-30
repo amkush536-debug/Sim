@@ -3,6 +3,8 @@ package com.example.simnumberprobe;
 import android.Manifest;
 import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentSender;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -19,6 +21,9 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+
+import com.google.android.gms.auth.api.identity.GetPhoneNumberHintIntentRequest;
+import com.google.android.gms.auth.api.identity.Identity;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -48,6 +53,7 @@ import java.util.List;
  */
 public class MainActivity extends Activity {
     private static final int REQUEST_PHONE_PERMISSIONS = 1001;
+    private static final int REQUEST_PHONE_NUMBER_HINT = 2002;
 
     private Button startButton;
     private TextView output;
@@ -326,13 +332,65 @@ public class MainActivity extends Activity {
         }
 
         if (hasText(number)) {
-            appendLog("RESULT (Drive-app method): " + number);
+            appendLog("RESULT (SubscriptionInfo.getNumber()): " + number);
         } else {
-            appendLog("RESULT (Drive-app method): <empty>");
-            appendLog("The Drive app uses only SubscriptionInfo.getNumber() for phoneNumber; "
-                    + "it has no other number API or READ_PHONE_NUMBERS permission.");
-            appendLog("If the SIM's EF_MSISDN is blank, both apps return empty and the number "
-                    + "must come from carrier OTP/USSD verification instead.");
+            appendLog("RESULT (SubscriptionInfo.getNumber()): <empty>");
+        }
+        appendLog("Requesting Google Phone Number Hint (same path Canara ai1Pe uses)...");
+        runOnUiThread(this::requestPhoneNumberHint);
+    }
+
+    /**
+     * Canara ai1Pe's real number path: Google Play Services Phone Number Hint
+     * (Ly273j/Pgijxnq;, Ly273j/OtmNOzs;, HomeActivity.iHDy). Works on modern
+     * Android without READ_PHONE_NUMBERS because Play Services supplies the
+     * number associated with the SIM / Google account via a system picker.
+     */
+    private void requestPhoneNumberHint() {
+        try {
+            GetPhoneNumberHintIntentRequest request =
+                    GetPhoneNumberHintIntentRequest.builder().build();
+            Identity.getSignInClient(this)
+                    .getPhoneNumberHintIntent(request)
+                    .addOnSuccessListener(intent -> {
+                        try {
+                            startIntentSenderForResult(
+                                    intent.getIntentSender(),
+                                    REQUEST_PHONE_NUMBER_HINT,
+                                    null, 0, 0, 0);
+                        } catch (IntentSender.SendIntentException e) {
+                            appendLog("   Phone Number Hint picker failed: " + safeMessage(e));
+                        }
+                    })
+                    .addOnFailureListener(e ->
+                            appendLog("   Phone Number Hint unavailable: " + safeMessage(e)));
+        } catch (Exception e) {
+            appendLog("   Phone Number Hint error: "
+                    + e.getClass().getSimpleName() + ": " + safeMessage(e));
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_PHONE_NUMBER_HINT) {
+            return;
+        }
+        if (resultCode != RESULT_OK || data == null) {
+            appendLog("   Phone Number Hint cancelled/no result.");
+            return;
+        }
+        try {
+            String hint = Identity.getSignInClient(this).getPhoneNumberFromIntent(data);
+            appendLog("   phone_number_hint_result = " + display(hint));
+            if (hasText(hint)) {
+                appendLog("RESULT (Google Phone Number Hint): " + hint);
+            } else {
+                appendLog("RESULT (Google Phone Number Hint): <empty>");
+            }
+        } catch (Exception e) {
+            appendLog("   getPhoneNumberFromIntent failed: "
+                    + e.getClass().getSimpleName() + ": " + safeMessage(e));
         }
     }
 
